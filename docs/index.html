@@ -100,6 +100,7 @@
               <ol>
                 <li><a href="#http">网络请求</a></li>
                 <li><a href="#crypto">加密与编码</a></li>
+                <li><a href="#drm">媒体字节解密</a></li>
                 <li><a href="#utils">工具函数</a></li>
                 <li><a href="#storage">持久化存储</a></li>
                 <li><a href="#files">文件沙箱</a></li>
@@ -1874,6 +1875,58 @@ local secret = host.crypto({ operation = "rsa_modpow",
 local sign = host.crypto({ operation = "md5", text = payload .. salt })</code></pre>
         </div>
 
+        <h3 class="docs-h3" id="drm">host.drm：媒体字节解密</h3>
+
+        <p class="docs-prose">
+          <code>host.crypto</code> 面向文本签名，默认会处理编码与 PKCS7。媒体解密需要保留原始字节，
+          因此使用独立的 <code>host.drm</code>，输入可以是 base64、带 <code>hex:</code> 前缀的十六进制
+          或字节数组，输出默认是 base64。单次调用最多 8 MB。
+        </p>
+
+        <div class="table-scroll">
+          <table class="docs-table">
+            <thead>
+              <tr><th>operation</th><th>参数</th><th>返回</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>aes_block</code></td><td><code>key</code>、<code>mode</code>（<code>ecb</code>/<code>cbc</code>/<code>ctr</code>）、<code>iv</code>、<code>data</code>、<code>encoding</code></td><td>解密后的字符串、十六进制或 base64</td></tr>
+              <tr><td><code>aes_samples</code></td><td><code>key</code>、<code>mode</code>、<code>iv</code>、<code>samples</code> 数组、<code>encoding</code></td><td>按顺序返回解密样本数组</td></tr>
+              <tr><td><code>cenc_sample</code></td><td><code>key</code>、<code>iv</code>、<code>data</code>、可选 <code>subsamples</code></td><td><code>{data, encryptedBytes}</code></td></tr>
+              <tr><td><code>rsa_decrypt</code></td><td><code>data</code>、十六进制 <code>modulus</code>、<code>privateExponent</code>、<code>scheme</code></td><td>原始或 PKCS#1 解密结果</td></tr>
+              <tr><td><code>aes_cmac</code></td><td><code>key</code>、<code>data</code></td><td>十六进制或 base64 标签</td></tr>
+              <tr><td><code>constant_time_equals</code></td><td><code>a</code>、<code>b</code></td><td>布尔值</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="code-block" data-lang="lua">
+          <pre><code>-- 一个 CENC 样本：16 字节明文、32 字节密文、16 字节明文
+local result = host.drm({
+  operation = "cenc_sample",
+  key = "hex:2b7e151628aed2a6abf7158809cf4f3c",
+  iv = "hex:000102030405060708090a0b0c0d0e0f",
+  data = sampleBase64,
+  subsamples = { { 16, 32 } },
+})
+if result.error then
+  host.log("warn", "CENC decrypt failed", { reason = result.error })
+  return nil
+end
+local plainBase64 = result.data</code></pre>
+        </div>
+
+        <div class="docs-warn">
+          <span class="docs-note-label">规则</span>
+          <p>
+            CBC 和 ECB 要求密文长度是 16 字节的整数倍，CTR 接受任意长度。CENC 的
+            <code>subsamples</code> 按 <code>{clearBytes, encryptedBytes}</code> 交替描述样本，
+            加密区尾部不足一个块时由 CTR 处理。输入校验失败会返回 <code>{error="..."}</code>，
+            不会把异常抛进 Lua VM。没有 DRM 权限或当前构建不支持该接口时，应通过
+            <code>pcall</code> 处理宿主错误，并根据 <code>host.info().features</code> 是否包含
+            <code>drm</code> 决定是否启用相关路径。
+          </p>
+        </div>
+
         <div class="docs-note">
           <span class="docs-note-label">说明</span>
           <p>
@@ -1953,7 +2006,7 @@ host.storage_set("cookie", merged)</code></pre>
   capabilities = { ... },
   auth = { ... },
   permissions = { network = {...}, data = {...}, storage = true, ... },
-  features = { "http", "crypto", "storage", ..., "native_host_v1" },
+  features = { "http", "crypto", "drm", "storage", ..., "native_host_v1" },
 }</code></pre>
         </div>
 
