@@ -362,11 +362,15 @@
             <dt>apiVersion <span>number</span></dt>
             <dd>当前只接受 <code>1</code>。写成别的值（包括遗漏时的默认 <code>0</code>）一律拒绝。</dd>
           </div>
-          <div class="field is-required">
+          <div class="field">
+            <dt>type <span>string</span></dt>
+            <dd><code>gateway</code>（音乐平台）、<code>theme</code>（主题）或 <code>other</code>（其他）。省略或填入未知名称时按 <code>gateway</code> 处理。</dd>
+          </div>
+          <div class="field">
             <dt>provider <span>string</span></dt>
             <dd>
-              <code>^[a-z][a-z0-9_-]{1,39}$</code>：小写字母开头，2–40 位，且不能是保留字 <code>local</code>。
-              运行时每次 <code>call</code> 都会把它放进 <code>args.platform</code>。
+              仅 <code>gateway</code> 必填；其他类型可省略。非空时须符合 <code>^[a-z][a-z0-9_-]{1,39}$</code>，且不得为 <code>local</code>。
+              多平台网关以各自的 <a href="#describe"><code>describe.providers[].id</code></a> 作为 <code>args.platform</code>。
             </dd>
           </div>
           <div class="field">
@@ -384,13 +388,13 @@
           <div class="field">
             <dt>capabilities <span>string[]</span></dt>
             <dd>
-              声明这个插件实现了哪些能力。客户端据此决定首页模块、菜单入口和要不要广播播放事件。
-              名字不区分大小写与 <code>-</code> / <code>_</code>。
+              清单列出默认的平台能力，名称不区分大小写与 <code>-</code> / <code>_</code>。订阅播放广播时，
+              请按<a href="#events">事件回调</a>中的拼写列出 <code>player_events</code> 或 <code>player-events</code>。
             </dd>
           </div>
           <div class="field">
             <dt>auth <span>string[]</span></dt>
-            <dd>登录方式：<code>qr</code>、<code>sms</code>、<code>password</code>、<code>cookie</code>。写了才会显示对应入口。</dd>
+            <dd>登录方式：<code>qr</code>、<code>sms</code>、<code>password</code>、<code>cookie</code>；同一数组中的 <code>exportCookie</code> 打开导出入口。</dd>
           </div>
           <div class="field">
             <dt>permissions <span>object</span></dt>
@@ -409,6 +413,7 @@
   "author": "YOUR NAME",
   "entry": "main.lua",
   "apiVersion": 1,
+  "type": "gateway",
   "provider": "example",
   "capabilities": ["search", "playlists", "lyrics", "scrobble", "player_events"],
   "auth": ["qr", "cookie"],
@@ -515,7 +520,7 @@ local M = {}
 
 local BASE = "https://api.example.com"
 
--- 参数既可以直接给查询串，也可以给 table；table 会被编码成 a=1&b=2
+-- 参数既可以直接给查询串，也可以给 table；table 会被编码成 a=1&amp;b=2
 local function encode(params)
   if params == nil then return nil end
   if type(params) == "string" then return params end
@@ -524,7 +529,7 @@ local function encode(params)
     parts[#parts + 1] = host.url_encode(tostring(key))
       .. "=" .. host.url_encode(tostring(value))
   end
-  return table.concat(parts, "&")
+  return table.concat(parts, "&amp;")
 end
 
 -- host.http 返回 {status, headers, body}，状态码由插件自己解释
@@ -549,9 +554,10 @@ local function send(method, path, query, payload)
     },
     body = body,
   })
-  if response.status ~= 200 then
-    return { error = { code = 40, httpStatus = response.status } }
+  if response.status &lt; 200 or response.status &gt;= 300 then
+    return { error = { httpStatus = response.status } }
   end
+  if response.body == "" then return {} end
   return host.json_decode(response.body)
 end
 
@@ -699,7 +705,7 @@ return M</code></pre>
                 参数表。由客户端发起的调用会额外带上 <code>args.platform</code>（即清单里的
                 <code>provider</code>）；事件回调带各自的字段，见 <a href="#events">事件回调</a>。
               </td></tr>
-              <tr><td>返回值</td><td>任意可跨边界的数据，见下方类型规则。返回 <code>nil</code> 表示「没有内容」，不是错误。</td></tr>
+              <tr><td>返回值</td><td>须符合该操作的结果类型。<code>session</code> 可以用 <code>nil</code> 表示未登录；<code>stream</code> 等要求对象的操作不接受 <code>nil</code>。</td></tr>
             </tbody>
           </table>
         </div>
@@ -806,7 +812,7 @@ return {
             <h4>describe</h4>
             <p>
               插件启用后客户端调用 <code>describe</code>，据此得到平台列表、名称、登录方式与能力。
-              旧式单平台插件可以省略它，改用清单里的 <code>provider</code> / <code>capabilities</code> / <code>auth</code>。
+              旧式单平台网关可在返回值中省略 <code>providers</code>，沿用清单里的 <code>provider</code> / <code>capabilities</code> / <code>auth</code>。
             </p>
           </li>
           <li>
@@ -828,8 +834,8 @@ return {
         <h3 class="docs-h3" id="lifecycle-state">状态与持久化</h3>
 
         <p class="docs-prose">
-          会话、设置值、文件沙箱都按插件和平台分开存放。多平台插件必须用
-          <code>args.platform</code> 区分凭据，不要用一个全局 Cookie 覆盖所有账号。
+          键值存储、设置值与文件沙箱按插件隔离。多平台插件应自行把 <code>args.platform</code> 放进会话键名，
+          不要用一个全局 Cookie 覆盖所有平台的账号。
           选择本地音乐不会触发 <code>logout</code>，切换平台也不会清空其他平台的会话。
         </p>
 
@@ -965,7 +971,7 @@ return {
               </tr>
               <tr>
                 <td><code>return nil</code></td>
-                <td>合法的「没有内容」：未登录、无歌词、无结果。不是错误。</td>
+                <td>取决于操作：<code>session</code> 表示未登录；<code>stream</code> 须返回对象，<code>nil</code> 是无效负载，不等于业务码 70。</td>
               </tr>
             </tbody>
           </table>
@@ -976,8 +982,8 @@ return {
         <div class="code-block" data-lang="lua">
           <pre><code>local response = host.http({ url = url, headers = headers })
 if response.status ~= 200 then
-  -- 401/403 交给客户端走重新登录，429 交给重试，其余按服务端故障处理
-  return { error = { code = response.status, httpStatus = response.status } }
+  -- 401 表示需要登录，403 本身不等于会话失效，429 表示限流
+  return { error = { httpStatus = response.status } }
 end</code></pre>
         </div>
 
@@ -992,7 +998,7 @@ end</code></pre>
         <h3 class="docs-h3" id="errors-pcall">用 pcall 处理宿主错误</h3>
 
         <p class="docs-prose">
-          <code>host.*</code> 在参数非法、权限没给、目标越权时都抛 Lua 错误。
+          网络、文件和私有数据接口在缺少所需权限时会抛错；有些接口会返回错误表，见<a href="#data-native">原生能力</a>。
           可能失败的调用包在 <code>pcall</code> 里，沙箱的 <code>pcall</code> 是异步版本，
           能包住会挂起的 <code>host.http</code>。
         </p>
@@ -1039,6 +1045,7 @@ return result</code></pre>
         <p class="docs-intro">
           插件启用后客户端调的第一个操作，返回这个插件提供哪些平台。
           一个插件可以带多个平台，后续调用里的 <code>args.platform</code> 就是这里列的 <code>id</code>。
+          不提供音乐平台的主题或工具插件应显式返回 <code>providers = {}</code>；网关省略 <code>providers</code> 时回退到清单中的平台信息。
         </p>
 
         <div class="code-block" data-lang="lua">
@@ -1067,12 +1074,12 @@ end</code></pre>
             <tbody>
               <tr><td><code>id</code></td><td>平台 ID，<code>^[a-z][a-z0-9_-]{1,39}$</code>，不能是 <code>local</code>，同一插件内不可重复</td></tr>
               <tr><td><code>name</code></td><td>显示名称，非空</td></tr>
-              <tr><td><code>auth</code></td><td>登录方式：<code>qr</code> / <code>sms</code> / <code>password</code> / <code>cookie</code>。省略时沿用清单</td></tr>
-              <tr><td><code>capabilities</code></td><td>能力列表。省略时沿用清单；返回空表表示「什么都不支持」</td></tr>
+              <tr><td><code>auth</code></td><td>登录方式及可选的 <code>exportCookie</code> 标志；省略时沿用清单</td></tr>
+              <tr><td><code>capabilities</code></td><td>该平台的能力数组。省略或传 Lua 空表时沿用清单</td></tr>
               <tr><td><code>loginHint</code></td><td>登录页上的提示文案</td></tr>
               <tr><td><code>cookieHint</code></td><td>Cookie 登录页上的提示文案</td></tr>
               <tr><td><code>forgotPasswordUrl</code></td><td>忘记密码链接</td></tr>
-              <tr><td><code>experimental</code></td><td><code>true</code> 时在界面上标注为实验性平台</td></tr>
+              <tr><td><code>experimental</code></td><td>原生端读取这个布尔标志；Web 端当前不读取</td></tr>
             </tbody>
           </table>
         </div>
@@ -1080,9 +1087,8 @@ end</code></pre>
         <div class="docs-warn">
           <span class="docs-note-label">注意</span>
           <p>
-            <code>capabilities</code> 省略和不写内容不是一回事。省略时沿用清单里的声明；
-            显式返回 <code>{}</code> 表示一个能力都不声明，首页模块和菜单入口都会消失。
-            要按账号或地区开关能力，就用这种写法。
+            Lua 空表 <code>{}</code> 跨边界后是对象，不是数组，因此不会清空清单中已有的能力。
+            要为某个平台缩小能力集，请返回非空数组，只列出它实际支持的能力。
           </p>
         </div>
 
@@ -1119,9 +1125,8 @@ end</code></pre>
         </p>
 
         <p class="docs-prose">
-          还有三个标志不属于 <code>MusicCapability</code>，但同样写在 <code>capabilities</code> 里：
-          <code>theme</code> 让插件参与皮肤加载，<code>exportCookie</code> 打开 Cookie 导出入口，
-          <code>player_events</code> 用来接收播放事件广播。
+          <a href="#theme">皮肤</a>由 <code>describe</code> 顶层的 <code>theme</code>（别名 <code>skin</code>）声明；
+          <code>exportCookie</code> 属于 <code>auth</code>，不是平台能力。播放事件则只认清单中的<a href="#events">订阅标志</a>。
         </p>
 
         <h3 class="docs-h3" id="describe-media">素材请求规则</h3>
@@ -1134,10 +1139,10 @@ end</code></pre>
         <div class="code-block" data-lang="lua">
           <pre><code>media = {
   {
-    host = "*.images.example.com",
+    host = "*.images.example-cdn.com",
     headers = { ["Referer"] = "https://example.com/" },
     artworkResize = { parameter = "size", value = "{size}x{size}" },
-    fallbackHosts = { "images2.example.com" },
+    fallbackHosts = { "images2.example-cdn.com" },
   },
 }</code></pre>
         </div>
@@ -1145,9 +1150,8 @@ end</code></pre>
         <div class="docs-note">
           <span class="docs-note-label">说明</span>
           <p>
-            素材规则只能写在 <code>permissions.network</code> 允许的主机上。
-            不要把账号 Cookie 放进公共素材规则，它会出现在每一次封面请求里。
-            需要鉴权的音频请求头随单次 <code>stream</code> 结果返回，那样不会进队列快照。
+            顶层 <code>media</code> 按插件注册，不写在单个 <code>providers[]</code> 内。<code>host</code> 超出 <code>permissions.network</code> 范围时整条规则被忽略；<code>fallbackHosts</code> 逐项检查，只保留范围内的主机。
+            公共规则只保留字符串头值，头名转为小写；<code>Cookie</code>、<code>Authorization</code>、<code>Proxy-Authorization</code>、<code>Host</code>、<code>Content-Length</code>、<code>Connection</code>、<code>Transfer-Encoding</code> 会被丢弃。音频来源专用的头见 <a href="#playback-stream">stream</a>。
           </p>
         </div>
       </section>
@@ -1179,7 +1183,7 @@ end</code></pre>
               <tr><td><code>loginCaptcha</code></td><td><code>phone</code>、<code>captcha</code></td><td>账号对象</td></tr>
               <tr><td><code>qrKey</code></td><td>—</td><td>二维码 key</td></tr>
               <tr><td><code>qrUrl</code></td><td><code>key</code>、<code>web</code>（bool）、<code>rich</code>（bool）</td><td>URL 字符串，或 <code>{url, code, hint, actionUrl}</code></td></tr>
-              <tr><td><code>qrCheck</code></td><td><code>key</code></td><td>数字状态码：等待 / 已扫码 / 成功 / 过期</td></tr>
+              <tr><td><code>qrCheck</code></td><td><code>key</code></td><td>800 过期，801 等待扫码，802 已扫码，8821 待手机验证，803 已确认；此时宿主再查 <code>session</code>，账号尚未就绪会继续等待</td></tr>
               <tr><td><code>logout</code></td><td>—</td><td>任意值</td></tr>
             </tbody>
           </table>
@@ -1234,9 +1238,8 @@ end</code></pre>
         <div class="docs-note">
           <span class="docs-note-label">说明</span>
           <p>
-            客户端不解析二维码 URL 里的任何平台参数。<code>qrUrl</code> 直接返回字符串就够了；
-            只有需要展示验证码或引导用户去浏览器时才用 <code>{url, code, hint, actionUrl}</code>。
-            <code>web</code> 参数表示当前是 Web 端，可以据此换成 H5 链接。
+            宿主传入 <code>rich = true</code>，<code>web</code> 表示是否在浏览器中。返回表时，<code>code</code>、<code>hint</code>、<code>actionUrl</code> 也分别接受 <code>userCode</code>、<code>instructions</code>、<code>browserUrl</code>。
+            也可直接返回 URL 字符串。兼容旧插件时，宿主按顺序查找查询参数 <code>user_code</code>、<code>userCode</code>、<code>code</code>；取到非空验证码后，以原 URL 作为跳转链接。
           </p>
         </div>
 
@@ -1303,7 +1306,7 @@ end</code></pre>
           <span class="docs-note-label">注意</span>
           <p>
             返回满 <code>limit</code> 条就代表可能还有下一页。实际只有 30 条却返回了 30 条，
-            客户端会再请求第 2 页，拿到空页才停。最后一页少返回一条，比返满更省事。
+            客户端会再请求第 2 页，拿到空页才停。按实际条数返回，不要为了结束翻页丢掉最后一条。
           </p>
         </div>
 
@@ -1315,8 +1318,7 @@ end</code></pre>
         <h3 class="docs-h3" id="catalog-sort">albums 的排序参数</h3>
 
         <p class="docs-prose">
-          <code>sort</code> 是客户端枚举的名字，常见值是 <code>recent</code>、<code>alphabetical</code>、
-          <code>artist</code>、<code>year</code> 一类。不需要区分排序时忽略它即可，但不要因为它存在就报错。
+          <code>args.sort</code> 只会是 <code>newest</code>（默认，最新）或 <code>random</code>（随机）。
         </p>
       </section>
 
@@ -1419,14 +1421,15 @@ end</code></pre>
               <tr><td><code>bitRate</code></td><td>码率</td></tr>
               <tr><td><code>size</code></td><td>字节数</td></tr>
               <tr><td><code>transcoded</code></td><td>是否转码流</td></tr>
-              <tr><td><code>headers</code></td><td>请求该地址时附加的请求头；只随这一次播放生效，不进入队列快照</td></tr>
+              <tr><td><code>headers</code></td><td>该 URL 专用的字符串键值表，例如 <code>User-Agent</code>、<code>Origin</code>、<code>Referer</code>。同名头不分大小写，优先级为单次取流、公共媒体规则、宿主默认值</td></tr>
             </tbody>
           </table>
         </div>
 
         <p class="docs-prose">
-          <code>args.quality</code> 是客户端当前选的音质等级。提供不了这一档时，
-          返回低一档的流并如实填写 <code>bitRate</code>，比直接报错好。
+          <code>args.quality</code> 取 <code>original</code>、<code>high</code>、<code>medium</code> 或 <code>low</code>。提供不了这一档时可返回低一档的流，并如实填写 <code>bitRate</code>。
+          播放器转发播放请求时去掉预设的 <code>Range</code>，由解码器按需请求字节段；下载请求可保留来源的范围提示。
+          队列快照只存曲目标识与元数据，不保存取流 URL 或请求头。
         </p>
 
         <h3 class="docs-h3" id="playback-scrobble">scrobble 与 playStats</h3>
@@ -1459,7 +1462,7 @@ end</code></pre>
             </thead>
             <tbody>
               <tr><td><code>scrobble</code></td><td><code>id</code>、<code>playedMs</code>、<code>submission</code>、<code>time</code>（ISO 8601）</td><td>任意值</td></tr>
-              <tr><td><code>playStats</code></td><td><code>limit</code>、<code>offset</code></td><td><code>{records = [{song, playCount, skipCount, durationMs}]}</code></td></tr>
+              <tr><td><code>playStats</code></td><td><code>limit</code>、<code>offset</code></td><td><code>{records = [{song, playCount}]}</code>；每条只读取这两项，缺省次数为 0</td></tr>
             </tbody>
           </table>
         </div>
@@ -1483,7 +1486,7 @@ end</code></pre>
         <h2>歌词</h2>
 
         <p class="docs-intro">
-          <code>lyrics</code> 返回一个<strong>歌词候选数组</strong>，客户端按数组顺序取第一个可用项。
+          <code>lyrics</code> 返回一个<strong>歌词候选数组</strong>。客户端选第一个 <code>synced = true</code> 的候选；没有同步候选时选数组首项。
           原文、翻译、罗马音是三条独立的轨道，可以只给其中一条。
         </p>
 
@@ -1583,9 +1586,8 @@ end</code></pre>
         <h3 class="docs-h3" id="extras-radio">radio</h3>
 
         <p class="docs-prose">
-          <code>kind</code> 是 <code>personal</code>、<code>heart</code> 或 <code>artist</code>。
-          <code>seed</code> 是起播歌曲 ID，<code>playlist</code> 是歌单 ID（心动模式会用到）。
-          心动模式还需要一个可用的喜欢歌单，否则入口不会出现。
+          <code>kind = "personal"</code>（私人漫游）不传种子；<code>"artist"</code> 的 <code>seed</code> 是歌手 ID。
+          <code>"heart"</code>（心动模式）传入喜欢歌单的 <code>playlist</code> ID，<code>seed</code> 若有值则为歌曲 ID。ID 均为平台的原始标识。
         </p>
 
         <h3 class="docs-h3" id="extras-comments">评论</h3>
@@ -1617,7 +1619,7 @@ end</code></pre>
             </thead>
             <tbody>
               <tr><td><code>create</code></td><td>—</td><td>建房，返回 <code>roomId</code>、<code>inviterId</code></td></tr>
-              <tr><td><code>createMulti</code></td><td><code>songId</code>、<code>playedTime</code>、<code>nextSongIds</code></td><td>用当前曲目建房；没有 <code>songId</code> 时按 <code>create</code> 处理</td></tr>
+              <tr><td><code>createMulti</code></td><td><code>songId</code>、<code>playedTime</code>、<code>nextSongIds</code></td><td>有当前曲目时，宿主以此操作建房；没有曲目时调用 <code>create</code></td></tr>
               <tr><td><code>join</code></td><td><code>roomId</code>、<code>inviterId</code></td><td>接受邀请</td></tr>
               <tr><td><code>status</code></td><td><code>roomId</code></td><td>房间状态与成员；不带 <code>roomId</code> 时取当前账号仍在的房间</td></tr>
               <tr><td><code>leave</code></td><td><code>roomId</code></td><td>退出或结束</td></tr>
@@ -1625,22 +1627,19 @@ end</code></pre>
               <tr><td><code>command</code></td><td><code>roomId</code>、<code>command</code></td><td>播放指令，见下</td></tr>
               <tr><td><code>syncPlaylist</code></td><td><code>roomId</code></td><td>可选，读房间队列</td></tr>
               <tr><td><code>syncList</code></td><td><code>roomId</code>、<code>playlistVersion</code>、<code>playlist</code></td><td>可选，上报队列与版本</td></tr>
-              <tr><td><code>commands</code></td><td><code>roomId</code>、<code>since</code></td><td>可选，取两次心跳之间的指令</td></tr>
             </tbody>
           </table>
         </div>
 
         <p class="docs-prose">
-          客户端只做房间状态与心跳，不解析任何平台字段。心跳带回的曲目变化就是「别人切歌」，
-          队列版本变化才触发 <code>syncPlaylist</code>；<code>command.serverSeq</code> 单调递增，
-          重复返回的同一条指令不会被执行两次。自己发出的指令按 <code>userId</code> 忽略。
+          建房与加入要求当前平台已登录并声明 <code>listenTogether</code> 能力。接收指令时，宿主读取 <code>heartbeat</code> / <code>status</code> 返回的房间对象中的 <code>command</code>，不再单独请求指令列表。
+          队列版本变化可触发 <code>syncPlaylist</code>；指令按序号去重，按 <code>userId</code> 忽略自己发出的指令。
         </p>
 
         <div class="docs-note">
           <span class="docs-note-label">兼容</span>
           <p>
-            只实现 <code>create / join / status / leave / heartbeat / command</code> 就够了。
-            返回值可以不带 <code>code</code>（缺失视为成功），成员列表为空时客户端保留上一次的结果。
+            建房或加入的返回值可以不带 <code>code</code>（缺失视为成功）。状态或心跳未带成员列表时，客户端保留上一次的成员列表。
           </p>
         </div>
       </section>
@@ -1747,9 +1746,10 @@ end</code></pre>
               <tr><td class="is-num">41</td><td>同上（兼容旧值）</td><td>提示重新登录</td></tr>
               <tr><td class="is-num">44</td><td>同上（兼容旧值）</td><td>提示重新登录</td></tr>
               <tr><td class="is-num">401</td><td>HTTP 未授权</td><td>提示重新登录</td></tr>
-              <tr><td class="is-num">429</td><td>被限流</td><td>保留重试机会，不弹登录</td></tr>
-              <tr><td class="is-num">70</td><td>当前歌曲或音质不可用</td><td>尝试较低音质</td></tr>
-              <tr><td class="is-num">408</td><td>调用超时（由宿主产生）</td><td><code>stream</code> 会在新 VM 上重试一次</td></tr>
+              <tr><td class="is-num">403</td><td>HTTP 禁止访问</td><td>单凭此状态不判定登录失效</td></tr>
+              <tr><td class="is-num">429</td><td>HTTP 限流</td><td>停止尝试其他远端音质，稍后重试</td></tr>
+              <tr><td class="is-num">70</td><td>当前歌曲或音质不可用</td><td>只有这个业务码触发尝试下一档远端音质</td></tr>
+              <tr><td class="is-num">408</td><td>插件调用超时（由宿主产生）</td><td>网关对 <code>stream</code> 最多重试一次；不等于上游 HTTP 408</td></tr>
             </tbody>
           </table>
         </div>
@@ -1761,9 +1761,7 @@ end</code></pre>
             否则一个自定义的 <code>code = 500</code> 会被显示成服务端故障。
           </p>
           <p>
-            只有<strong>返回</strong>这张错误表才会进入上面那张表的分支。抛 Lua 错误
-            （包括 <code>error("HTTP 401")</code>）只会变成「插件请求失败」，
-            <code>401</code> 不会触发重新登录的提示；登录失效必须用返回错误表来表达。
+            业务失败应返回结构化错误表，不依赖宿主解析 Lua 异常文本。实际认证失败的判断是业务码 <code>40</code>、<code>41</code>、<code>44</code>，或 <code>httpStatus = 401</code>。
           </p>
         </div>
 
@@ -1803,9 +1801,9 @@ end</code></pre>
               <tr><td>方法</td><td><code>GET</code> / <code>POST</code> / <code>PUT</code> / <code>DELETE</code> / <code>PATCH</code> / <code>HEAD</code></td></tr>
               <tr><td>请求头</td><td><code>host</code>、<code>content-length</code>、<code>connection</code> 会被丢弃</td></tr>
               <tr><td>重定向</td><td>不自动跟随，<code>3xx</code> 原样返回给你处理</td></tr>
-              <tr><td>请求体</td><td>最大 2 MB</td></tr>
-              <tr><td>响应体</td><td>最大 8 MB</td></tr>
-              <tr><td>超时</td><td>连接 20 秒，整体 30 秒</td></tr>
+              <tr><td>请求体</td><td>UTF-8 文本最多 2 MiB。默认 Web 中继不向上游发送 <code>GET</code> / <code>HEAD</code> 请求体</td></tr>
+              <tr><td>响应体</td><td>原生最多 8 MiB；默认 Web 中继最多读取 3 MiB 上游响应，封装为 JSON 后最多 4 MiB</td></tr>
+              <tr><td>超时</td><td>原生连接 20 秒，整次调用 30 秒；默认 Web 中继向上游请求 25 秒，浏览器等中继最多 30 秒</td></tr>
               <tr><td>返回</td><td><code>{status, headers, body}</code>；多个同名响应头用换行合并</td></tr>
             </tbody>
           </table>
@@ -1893,7 +1891,7 @@ local sign = host.crypto({ operation = "md5", text = payload .. salt })</code></
               <tr><td><code>aes_samples</code></td><td><code>key</code>、<code>mode</code>、<code>iv</code>、<code>samples</code> 数组、<code>encoding</code></td><td>按顺序返回解密样本数组</td></tr>
               <tr><td><code>cenc_sample</code></td><td><code>key</code>、<code>iv</code>、<code>data</code>、可选 <code>subsamples</code></td><td><code>{data, encryptedBytes}</code></td></tr>
               <tr><td><code>rsa_decrypt</code></td><td><code>data</code>、十六进制 <code>modulus</code>、<code>privateExponent</code>、<code>scheme</code></td><td>原始或 PKCS#1 解密结果</td></tr>
-              <tr><td><code>aes_cmac</code></td><td><code>key</code>、<code>data</code></td><td>十六进制或 base64 标签</td></tr>
+              <tr><td><code>aes_cmac</code></td><td><code>key</code>、<code>data</code></td><td>固定返回 Base64 标签</td></tr>
               <tr><td><code>constant_time_equals</code></td><td><code>a</code>、<code>b</code></td><td>布尔值</td></tr>
             </tbody>
           </table>
@@ -1921,9 +1919,7 @@ local plainBase64 = result.data</code></pre>
             CBC 和 ECB 要求密文长度是 16 字节的整数倍，CTR 接受任意长度。CENC 的
             <code>subsamples</code> 按 <code>{clearBytes, encryptedBytes}</code> 交替描述样本，
             加密区尾部不足一个块时由 CTR 处理。输入校验失败会返回 <code>{error="..."}</code>，
-            不会把异常抛进 Lua VM。没有 DRM 权限或当前构建不支持该接口时，应通过
-            <code>pcall</code> 处理宿主错误，并根据 <code>host.info().features</code> 是否包含
-            <code>drm</code> 决定是否启用相关路径。
+            当前原生与 Web 宿主均报告 <code>drm</code> 特性，没有单独的清单权限或运行时授权项。
           </p>
         </div>
 
@@ -2006,16 +2002,19 @@ host.storage_set("cookie", merged)</code></pre>
   capabilities = { ... },
   auth = { ... },
   permissions = { network = {...}, data = {...}, storage = true, ... },
-  features = { "http", "crypto", "drm", "storage", ..., "native_host_v1" },
+  features = { "http", "crypto", "drm", "storage", "resources", "player",
+    "player_lyrics", "player_recent", "frontend_library", "frontend_user",
+    "data_permissions", "native_host_v1", "websocket", "sleep", "pages",
+    "page_edit", "timer", "filesystem", "appearance", "socket" }, -- Web 无 socket
 }</code></pre>
         </div>
 
         <div class="docs-warn">
           <span class="docs-note-label">注意</span>
           <p>
-            <code>features</code> 是编译期常量，只说明宿主有这个接口，不代表当前平台或权限可用。
-            例如 <code>features</code> 里有 <code>filesystem</code>，你依然可能被拒绝文件权限。
-            要探测能力，用 <code>host.native()</code> 那种返回 supported 表的方式。
+            <code>features</code> 是字符串数组，用 <code>ipairs</code> 检查成员；它不是按名称索引的表，也不是用户的授权清单。
+            两端都报告 <code>websocket</code>，都没有单独的 <code>websocket_server</code> 标志；只有原生报告 <code>socket</code>。
+            音频引擎、桌面歌词等操作的支持状态请查 <a href="#data-native"><code>host.native()</code></a>。
           </p>
         </div>
       </section>
@@ -2030,8 +2029,8 @@ host.storage_set("cookie", merged)</code></pre>
         <h2>持久化存储</h2>
 
         <p class="docs-intro">
-          清单里声明 <code>"storage": true</code> 之后可用。存的是任意可跨边界的数据，
-          会被 JSON 序列化后落盘，总量 1 MB。
+          清单声明 <code>"storage": true</code> 即可使用，无需单独授权。值按 JSON 序列化；原生端将其存入插件自己的文件，
+          Web 端使用浏览器存储，受浏览器配额限制。
         </p>
 
         <div class="table-scroll">
@@ -2064,7 +2063,7 @@ end</code></pre>
           <p>
             没有声明 <code>storage</code> 时，<code>storage_get</code> 与 <code>storage_keys</code>
             静默返回 <code>nil</code> / 空表，而 <code>storage_set</code> 与 <code>storage_clear</code>
-            会抛错。写入超过 1 MB 报 <code>Storage full</code>。
+            会抛错。原生端全部键值序列化后的 UTF-8 数据超过 1 MiB 时，写入报 <code>Storage full</code>。
           </p>
         </div>
       </section>
@@ -2079,7 +2078,7 @@ end</code></pre>
         <h2>文件沙箱</h2>
 
         <p class="docs-intro">
-          声明 <code>"filesystem": true</code> 后，插件可以在自己的沙箱里读写文件。
+          <code>host.file(spec)</code> 与 <code>host.files(spec)</code> 是同一接口。声明 <code>"filesystem": true</code> 并获用户授权后，可读写本插件的文件。
           根目录固定为插件的 <code>files</code> 目录，所有路径都是相对路径，越界与符号链接一律拒绝。
         </p>
 
@@ -2267,7 +2266,7 @@ local recent = host.player_recent()    -- 最近播放（需要 history 权限�
               <tr><td><code>repeat</code></td><td><code>mode</code> = <code>off</code> / <code>all</code> / <code>one</code></td><td><code>{shuffle, repeat}</code></td></tr>
               <tr><td><code>status</code></td><td>—</td><td>播放状态表</td></tr>
               <tr><td><code>queue</code></td><td>—</td><td><code>{index, currentIndex, length, revision, shuffle, repeat, tracks}</code></td></tr>
-              <tr><td><code>track</code></td><td>—</td><td>当前歌曲表或 <code>nil</code></td></tr>
+              <tr><td><code>track</code></td><td>—</td><td>当前歌曲表。通用 <code>host.player_control</code> 会把空结果转成 <code>true</code>；判断有无当前曲目请用 <code>host.player_track()</code></td></tr>
               <tr><td><code>lyrics</code></td><td>—</td><td><code>{loading, pureMusic, imported, lines = [{text, time, startTime, ...}]}</code></td></tr>
               <tr><td><code>recent</code></td><td>—</td><td>最近播放数组（最多 100 条）</td></tr>
             </tbody>
@@ -2284,9 +2283,8 @@ local recent = host.player_recent()    -- 最近播放（需要 history 权限�
         <div class="docs-note">
           <span class="docs-note-label">说明</span>
           <p>
-            <code>host.player_state()</code> 失败时返回空表 <code>{}</code>，
-            <code>player_track()</code> 返回 <code>nil</code>。用 <code>if track then</code> 判断，
-            不要直接索引字段，没在播放时就是空的。
+            <code>host.player_status()</code> 等同于 <code>host.player_state()</code>；<code>host.now_playing()</code> 等同于 <code>host.player_track()</code>。
+            当前没有曲目时，后两种取曲目写法均返回 <code>nil</code>；先用 <code>if track then</code> 判断再读字段。
           </p>
         </div>
       </section>
@@ -2301,8 +2299,8 @@ local recent = host.player_recent()    -- 最近播放（需要 history 权限�
         <h2>资料库与账号</h2>
 
         <p class="docs-intro">
-          这几个接口读的是客户端本地的资料，要先声明数据权限、由用户同意。
-          它们跟音乐平台的后端没关系，插件可以用它们做一个把当前播放同步到别处的桥。
+          这些接口通过客户端访问资料库、账号和本机统计，使用前须声明相应的数据权限并取得用户同意。
+          搜索、歌单和专辑可能查询当前音乐平台；网关处理自己的目录时应直接调用插件内部函数，避免递归请求自己的网关。
         </p>
 
         <div class="table-scroll">
@@ -2311,16 +2309,16 @@ local recent = host.player_recent()    -- 最近播放（需要 history 权限�
               <tr><th>函数</th><th>权限</th><th>operation</th></tr>
             </thead>
             <tbody>
-              <tr><td rowspan="5"><code>host.library(spec)</code></td><td rowspan="5"><code>library</code></td><td><code>playlists</code>（默认）</td></tr>
+              <tr><td rowspan="6"><code>host.library(spec)</code></td><td rowspan="6"><code>library</code></td><td><code>playlists</code>（默认）</td></tr>
               <tr><td><code>tracks</code>：<code>id</code> 指定的歌单曲目</td></tr>
               <tr><td><code>album</code>：<code>id</code> 指定的专辑曲目</td></tr>
               <tr><td><code>local</code>：本地音乐条目</td></tr>
               <tr><td><code>play</code>：<code>kind</code> = <code>song</code> / <code>album</code> / <code>playlist</code>，<code>id</code>、<code>index</code></td></tr>
-              <tr><td><code>host.search(spec)</code></td><td><code>library</code></td><td><code>query</code>（1–256 字符），返回 <code>{tracks, playlists, albums, artists}</code></td></tr>
-              <tr><td rowspan="3"><code>host.user(spec)</code></td><td><code>profile</code></td><td><code>profile</code>（默认）、<code>platforms</code></td></tr>
+              <tr><td><code>search</code>：等同于 <code>host.search(spec)</code></td></tr>
+              <tr><td><code>host.search(spec)</code></td><td><code>library</code></td><td><code>query</code>（非空白，最多 256 字符）；<code>tracks</code>、<code>playlists</code>、<code>albums</code>、<code>artists</code> 各自是一页，例如 <code>result.tracks.items</code></td></tr>
+              <tr><td rowspan="2"><code>host.user(spec)</code></td><td><code>profile</code></td><td><code>profile</code>（默认）、<code>platforms</code></td></tr>
               <tr><td><code>history</code></td><td><code>statistics</code>：<code>range</code> = <code>today</code> / <code>last7Days</code> / <code>last30Days</code> / <code>allTime</code></td></tr>
-              <tr><td>—</td><td>—</td></tr>
-              <tr><td><code>host.permissions()</code></td><td>—</td><td>返回 <code>{declared = {...}, granted = {...}}</code></td></tr>
+              <tr><td><code>host.permissions()</code></td><td>—</td><td><code>{declared, granted}</code>：已声明和已获准的<strong>数据权限</strong>名称数组，不含网络、文件等授权</td></tr>
               <tr><td><code>host.request_permission(scope)</code></td><td>—</td><td>返回布尔值；未声明的 scope 直接 <code>false</code></td></tr>
             </tbody>
           </table>
@@ -2337,7 +2335,13 @@ for _, item in ipairs(lists.items) do
   host.log("debug", "playlist", { name = item.name, count = item.trackCount })
 end
 
-local stats = host.user({ operation = "statistics", range = "last7Days" })</code></pre>
+local result = host.library({ operation = "search", query = "Miku", limit = 10 })
+local tracks = result.tracks.items
+
+if host.request_permission("history") then
+  local stats = host.user({ operation = "statistics", range = "last7Days" })
+  -- stats.skipCount 和 stats.durationMs 来自本机统计，而非平台的 playStats
+end</code></pre>
         </div>
 
         <p class="docs-prose">
@@ -2357,7 +2361,7 @@ local stats = host.user({ operation = "statistics", range = "last7Days" })</code
         <h3 class="docs-h3" id="data-native">原生能力</h3>
 
         <div class="code-block" data-lang="lua">
-          <pre><code>local caps = host.native()   -- 等价于 { operation = "capabilities" }
+          <pre><code>local caps = host.native()   -- 等同 host.native({ operation = "capabilities" })
 if caps.operations["audio.status"].supported then
   local ok, result = pcall(host.native, { operation = "audio.status" })
   if ok and result.ok then
@@ -2369,22 +2373,21 @@ end</code></pre>
         <div class="table-scroll">
           <table class="docs-table">
             <thead>
-              <tr><th>operation</th><th>权限</th><th>返回 data</th></tr>
+              <tr><th>operation</th><th>数据权限</th><th>成功时的返回值</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>capabilities</code></td><td>—</td><td><code>{version, platform, operations, desktopLyrics}</code></td></tr>
-              <tr><td><code>audio.status</code></td><td><code>native_audio</code></td><td>引擎、流状态、格式、缓冲与欠载指标</td></tr>
-              <tr><td><code>audio.devices</code></td><td><code>native_audio</code></td><td>最多 64 项设备摘要</td></tr>
-              <tr><td><code>lyrics.status</code></td><td><code>native_control</code></td><td>桌面/悬浮歌词的开关、锁定、行数</td></tr>
-              <tr><td><code>lyrics.configure</code></td><td><code>native_control</code></td><td>校验并应用后返回同 <code>lyrics.status</code></td></tr>
+              <tr><td><code>capabilities</code>（默认）</td><td>—</td><td>顶层 <code>{ok, supported, version, platform, operations, desktopLyrics}</code>；每个操作列出 <code>supported</code> 和 <code>permission</code></td></tr>
+              <tr><td><code>audio.status</code></td><td><code>native_audio</code></td><td><code>data</code> 含引擎、流状态及 <code>source</code>、<code>output</code>、<code>metrics</code></td></tr>
+              <tr><td><code>audio.devices</code></td><td><code>native_audio</code></td><td><code>data.items</code> 为缓存设备摘要，最多 64 项；<code>index</code> 从 0 开始，仅对本次快照有效</td></tr>
+              <tr><td><code>lyrics.status</code></td><td><code>native_control</code></td><td><code>data</code> 含 <code>mode</code>、<code>locked</code>、<code>lines</code>、<code>desktopSupported</code>；表示请求的设置，不代表歌词窗口已打开</td></tr>
+              <tr><td><code>lyrics.configure</code></td><td><code>native_control</code></td><td>至少给一项：<code>mode</code>（<code>off</code> / <code>floating</code> / <code>desktop</code>）、布尔 <code>locked</code> 或整数 <code>lines</code>（1–5）。成功后 <code>data</code> 同 <code>lyrics.status</code></td></tr>
             </tbody>
           </table>
         </div>
 
         <p class="docs-prose">
-          <code>host.native</code> 是唯一不抛错的宿主接口：不支持时返回
-          <code>{ok = false, supported = false, error = {code = "..."}}</code>，
-          参数错误返回 <code>invalid_argument</code>，而不是抛异常。
+          能力探测不申请数据权限。其他操作成功时读 <code>result.data</code>；平台、引擎或操作不支持时返回 <code>ok = false</code>、<code>supported = false</code> 和 <code>error.code</code>，参数不合法时可返回 <code>invalid_argument</code>。
+          权限检查在操作执行前进行：未声明、用户未同意、授权被撤销或插件已停用，都会抛出异常（403），不是 <code>supported = false</code>。用 <code>pcall</code> 区分这两条路径。
         </p>
       </section>
 
@@ -2408,15 +2411,21 @@ end</code></pre>
               <tr><th>接口</th><th>清单权限</th><th>运行时授权</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>host.socket</code></td><td><code>permissions.socket</code>（省略时回退 <code>network</code>）</td><td><code>socket</code></td></tr>
-              <tr><td><code>host.socket_server</code></td><td><code>permissions.socketServer</code></td><td><code>socketServer</code></td></tr>
-              <tr><td><code>host.websocket</code></td><td><code>permissions.websocket</code>（<code>ws</code> / <code>wss</code>）</td><td><code>websocket</code></td></tr>
-              <tr><td><code>host.websocket_server</code></td><td><code>permissions.websocketServer</code></td><td><code>websocketServer</code></td></tr>
+              <tr><td><code>host.socket(spec)</code></td><td><code>permissions.socket</code>（为空时回退 <code>network</code>）</td><td><code>socket</code></td></tr>
+              <tr><td><code>host.socket_server(spec)</code></td><td><code>permissions.socketServer</code>（为空时回退 <code>websocketServer</code>）</td><td><code>socketServer</code></td></tr>
+              <tr><td><code>host.websocket(spec)</code></td><td><code>permissions.websocket</code>（<code>ws</code> / <code>wss</code>）</td><td><code>websocket</code></td></tr>
+              <tr><td><code>host.websocket_server(spec)</code></td><td><code>permissions.websocketServer</code></td><td><code>websocketServer</code></td></tr>
             </tbody>
           </table>
         </div>
 
-        <h3 class="docs-h3" id="connections-ws">WebSocket 客户端与服务端</h3>
+        <h3 class="docs-h3" id="connections-ws">TCP 与 WebSocket 操作</h3>
+
+        <p class="docs-prose">
+          主动连接用 <code>id</code> 区分，省略时为 <code>"default"</code>。TCP 的 <code>connect</code>（默认，别名 <code>open</code>）接收 <code>host</code>、<code>port</code> 和可选 <code>timeoutMs</code>，返回 <code>{id, host, port}</code>；WebSocket 的 <code>open</code>（默认）接收 <code>url</code>，成功返回 <code>true</code>。
+          打开后，两者都通过同一 <code>id</code> 调 <code>send</code>（<code>data</code> 为文本或字节数组）、<code>receive</code>（可选 <code>timeoutMs</code>）与 <code>close</code>。成功发送、关闭均返回 <code>true</code>。
+          TCP 每次接收一个数据块：<code>format = "binary"</code> 返回字节数组，<code>"text"</code> 返回 UTF-8 文本；省略时优先解码 UTF-8，失败则返回字节数组。WebSocket 按消息帧返回文本或字节数组。
+        </p>
 
         <div class="code-block" data-lang="lua">
           <pre><code>-- manifest: "permissions": { "websocketServer": ["127.0.0.1:11444"] }
@@ -2438,11 +2447,11 @@ end</code></pre>
               <tr><th>服务端 operation</th><th>说明</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>listen</code></td><td>返回 <code>{id, host, port}</code>；<code>port = 0</code> 时由系统分配并返回实际端口</td></tr>
-              <tr><td><code>accept</code></td><td>返回 <code>{clientId, address}</code> 或 <code>nil</code>（超时）</td></tr>
+              <tr><td><code>listen</code>（默认）</td><td><code>host</code> 默认 <code>127.0.0.1</code>，<code>port</code> 默认 0（系统分配）；返回 <code>{id, host, port}</code>，其中 <code>port</code> 为实际端口。TCP 也接受 <code>bind</code>；只有 WebSocket 可用 <code>path</code> 限定握手路径</td></tr>
+              <tr><td><code>accept</code></td><td>TCP 返回 <code>{clientId, remoteAddress, remotePort}</code>，WebSocket 返回 <code>{clientId, address}</code>；超时返回 <code>nil</code></td></tr>
               <tr><td><code>clients</code></td><td>当前客户端 ID 数组</td></tr>
               <tr><td><code>send</code> / <code>receive</code></td><td>用 <code>clientId</code> 指定连接</td></tr>
-              <tr><td><code>broadcast</code></td><td>返回本次收到的客户端数量</td></tr>
+              <tr><td><code>broadcast</code></td><td>发送 <code>data</code>，返回本次发送的连接数，不表示对端已确认接收</td></tr>
               <tr><td><code>close_client</code> / <code>close</code></td><td>关闭单个连接 / 关闭服务端</td></tr>
             </tbody>
           </table>
@@ -2454,9 +2463,9 @@ end</code></pre>
               <tr><th>限制</th><th>数值</th></tr>
             </thead>
             <tbody>
-              <tr><td>每个插件的服务端</td><td class="is-num">4 个</td></tr>
+              <tr><td>每个插件的 TCP / WebSocket 服务端</td><td class="is-num">各 4 个</td></tr>
               <tr><td>每个服务端的客户端</td><td class="is-num">32 个</td></tr>
-              <tr><td>主动连接（socket / websocket）</td><td class="is-num">16 个</td></tr>
+              <tr><td>主动连接（TCP / WebSocket）</td><td class="is-num">各 16 个</td></tr>
               <tr><td>单条消息</td><td class="is-num">1 MB</td></tr>
               <tr><td>单连接接收队列</td><td class="is-num">128 条 / 4 MB</td></tr>
               <tr><td>接收超时 <code>timeoutMs</code></td><td class="is-num">0–30000 ms，默认 30000</td></tr>
@@ -2476,9 +2485,8 @@ end</code></pre>
         <div class="docs-warn">
           <span class="docs-note-label">注意</span>
           <p>
-            浏览器不能监听 TCP 端口：Web 端的 <code>host.websocket_server</code> 恒定报不支持，
-            <code>host.socket</code> 则完全不存在。用 <code>host.info().features</code>
-            里的 <code>socket</code> 判断当前端是否可用。
+            Web 端可用 <code>host.websocket</code> 主动连接；<code>host.websocket_server</code> 虽已注册，调用会报不支持。
+            TCP 的 <code>host.socket</code> 与 <code>host.socket_server</code> 在 Web 上均为 <code>nil</code>。
           </p>
         </div>
       </section>
@@ -2648,7 +2656,7 @@ end</code></pre>
               <tr><td><code>text</code> / <code>content</code></td><td>≤ 4000</td></tr>
               <tr><td><code>icon</code></td><td>≤ 40</td></tr>
               <tr><td><code>placeholder</code></td><td>≤ 120</td></tr>
-              <tr><td><code>value</code></td><td>按类型校验：toggle 布尔、select 必须是某个 option、slider 在区间内、text_field ≤ 2048 字符</td></tr>
+              <tr><td><code>value</code></td><td>toggle 为布尔值，select 须命中选项，slider 须在区间内。页面 <code>text_field</code> 最多 16384 字符；<a href="#settings">设置项</a>的 <code>text</code> 上限为 2048 字符。</td></tr>
             </tbody>
           </table>
         </div>
@@ -2809,6 +2817,9 @@ end</code></pre>
             <tbody>
               <tr><td><code>groupedCardRadius</code></td><td class="is-num">14</td><td>0–40</td></tr>
               <tr><td><code>cornerScale</code></td><td class="is-num">1</td><td>0–2（组件类表面的系数；卡片圆角见 <code>groupedCardRadius</code>）</td></tr>
+              <tr><td><code>capsuleRadius</code> / <code>navBarRadius</code></td><td class="is-num">0</td><td>0–64（插件令牌；胶囊与导航栏圆角）</td></tr>
+              <tr><td><code>pageTitleWeight</code> / <code>playerBarArtistWeight</code></td><td class="is-num">0</td><td>0–900；0 沿用原字重</td></tr>
+              <tr><td><code>pageTitleSubtitleGap</code> / <code>playerBarArtistSize</code></td><td class="is-num">0 / 0</td><td>0–96 / 0–48；歌手字号为 0 时沿用原字号</td></tr>
               <tr><td><code>railWidth</code></td><td>0（自适应 216–264）</td><td>0–420</td></tr>
               <tr><td><code>playerBarHeight</code> / <code>compactPlayerBarHeight</code></td><td>0 / 0</td><td>0–200 / 0–160</td></tr>
               <tr><td><code>listTileMinHeight</code></td><td class="is-num">50</td><td>0–160</td></tr>
@@ -2869,7 +2880,7 @@ end</code></pre>
           宿主仍然掌管对比度、焦点、语义树和所有 Widget。槽位名与内置 Apple 调色板一致，
           也接受 <code>canvas</code>、<code>ink</code>、<code>hairline</code>、<code>clay</code>、
           <code>playerSurface</code> 这类别名；值写 <code>#rgb</code>、<code>#rrggbb</code>、
-          <code>#aarrggbb</code> 或 <code>0xAARRGGBB</code> 都行。
+          <code>#aarrggbb</code>、<code>0xAARRGGBB</code> 或 32 位无符号 ARGB 整数都行。这些写法适用于皮肤槽位，不适用于 <a href="#theme-accent"><code>host.set_colors</code></a> 的 <code>accent</code>。
           <code>darkColors</code> 不写就沿用 <code>colors</code>，只做浅色的皮肤不用写两遍。
         </p>
 
@@ -2924,7 +2935,7 @@ end</code></pre>
               <tr><td><code>nowPlayingSidePadding</code></td><td class="is-num">0</td><td>0–200</td><td>画布左右留白；0 跟随 4% clamp 28–80。同族的 <code>nowPlayingSidePaddingMax</code> 目前只做校验与序列化，还没接进排版</td></tr>
               <tr><td><code>nowPlayingTitleSize</code> / <code>nowPlayingSubtitleSize</code> / <code>nowPlayingMetaSize</code></td><td class="is-num">0 / 0 / 0</td><td>0–96 / 0–72 / 0–72</td><td>曲名、翻译行、歌手字号；0 跟随内置档位</td></tr>
               <tr><td><code>nowPlayingCoverRadius</code> / <code>nowPlayingDockHeight</code></td><td class="is-num">0 / 0</td><td>0–64 / 0–240</td><td>封面圆角（&gt; 0 才覆盖全局圆角设置）、底部传输 dock 高度</td></tr>
-              <tr><td><code>backgroundPlayMode</code></td><td><code>""</code></td><td><code>off</code>（也认 <code>none</code>）/ <code>static</code> / <code>dynamic</code> / <code>""</code></td><td><code>off</code> = 完全不构建专辑色流，直接铺画布色；<code>static</code> / <code>dynamic</code> 保留专辑色流；其余值等于 <code>""</code>，沿用用户设置</td></tr>
+              <tr><td><code>backgroundPlayMode</code></td><td><code>""</code></td><td><code>off</code> / <code>nowPlayingStatic</code> / <code>nowPlayingDynamic</code></td><td>分别接受别名 <code>none</code>、<code>static</code>、<code>dynamic</code>。依次为关闭、静态和动态专辑色流；空串或未知值沿用用户设置</td></tr>
               <tr><td><code>backgroundOpacity</code> / <code>backgroundBlurSigma</code> / <code>backgroundVeilAlpha</code></td><td class="is-num">1 / -1 / -1</td><td>0–1 / -1–96 / -1–1</td><td>背景层不透明度、模糊、遮罩；-1 = 沿用用户设置</td></tr>
             </tbody>
           </table>
@@ -2984,9 +2995,8 @@ end</code></pre>
         </ul>
 
         <p class="docs-prose">
-          组件类表面（播放按钮、胶囊导航、头像）由 <code>cornerScale</code> 控制：
-          跟随主题时用皮肤的值，自行调节时按 <code>px / 16</code> 缩放。
-          所以调卡片滑块不会把播放按钮一起拍方。
+          常规组件跟随主题的 <code>cornerScale</code>，自行调节时按 <code>px / 16</code> 缩放。
+          胶囊和底部导航栏各有独立的圆角来源：跟随主题时分别读 <code>capsuleRadius</code> 和 <code>navBarRadius</code>，也可跟随全局值或由用户手动设置。
         </p>
 
         <p class="docs-prose">
@@ -3003,11 +3013,8 @@ end</code></pre>
         </p>
 
         <p class="docs-prose">
-          皮肤令牌是启动时读的，但<strong>用户改设置会重读</strong>：动一下插件设置项或插件页面控件，
-          宿主会在 <code>setting_changed</code> / <code>page_event</code> 之后重新调用
-          <code>describe</code> + <code>theme</code>，把新皮肤换上并重绘。
-          所以像 <code>cornerScale</code> 这种「用户会调的令牌」请在插件里每次现算，
-          不要缓存在模块级变量里；重读失败时宿主保留上一份皮肤，不会闪回默认主题。
+          两端都在插件启动时加载皮肤。原生端还会在 <code>setting_changed</code> / <code>page_event</code> 之后重读 <code>describe</code> 及其声明的主题；失败时保留上一份皮肤。
+          Web 端没有这步热重读。需要根据设置调整的令牌请在宿主读取主题时计算。
         </p>
 
         <h3 class="docs-h3" id="theme-accent">全局强调色</h3>
@@ -3032,9 +3039,8 @@ host.set_colors({ mode = "fixed" })       -- 回到默认配色，保留用户�
           <code>mode</code> 取 <code>fixed</code>、<code>nowPlaying</code>、
           <code>custom</code>；<code>accent</code> 只认 <code>#RRGGBB</code>，
           短写和 <code>0x</code> 前缀会被拒绝，免得插件和取色器对「同一个颜色」有不同理解。
-          两个字段都可以省。写了别的键、给了未知的 <code>mode</code>，或者把
-          <code>accent</code> 和一个不忽略它的 <code>mode</code> 一起给，都会直接报错，
-          而不是悄悄忽略。
+          只给 <code>accent</code> 等同于 <code>mode = "custom"</code>；显式指定 <code>custom</code> 也可给颜色，与 <code>fixed</code> 或 <code>nowPlaying</code> 同传则报错。未知键、未知模式也报错。
+          <code>host.colors()</code> 返回 <code>{ok, mode}</code>；有自定义色值时才附带 <code>accent</code>。
         </p>
       </section>
 
@@ -3061,7 +3067,7 @@ host.set_colors({ mode = "fixed" })       -- 回到默认配色，保留用户�
               <tr><td><code>setting_changed</code></td><td><code>id</code>、<code>value</code></td><td>用户改了设置项</td></tr>
               <tr><td><code>page_event</code></td><td><code>page</code>、<code>id</code>、<code>value</code></td><td>用户操作了插件页面上的控件</td></tr>
               <tr><td><code>player_menu</code></td><td><code>id</code>、<code>track</code></td><td>用户点了正在播放页的菜单项</td></tr>
-              <tr><td><code>player_event</code></td><td><code>type</code> = <code>track</code> / <code>queue</code> / <code>lyric</code> / <code>status</code></td><td>切歌、队列变化、歌词更新、播放状态变化</td></tr>
+              <tr><td><code>player_event</code></td><td><code>type</code>、<code>data</code>；<code>data</code> 的各字段也出现在 <code>args</code> 顶层</td><td><code>track</code>：曲目 ID 改变；<code>queue</code>：队列修订号改变；<code>lyric</code>：歌词更新；<code>status</code>：播放状态或进度</td></tr>
               <tr><td><code>timer</code></td><td><code>id</code></td><td>计时器周期到达</td></tr>
             </tbody>
           </table>
@@ -3083,8 +3089,8 @@ end</code></pre>
           <p>
             <code>player_events</code> 要在<strong>清单</strong>的 <code>capabilities</code> 里声明，
             且按精确字符串匹配（<code>player_events</code> 或 <code>player-events</code>），写进 <code>describe</code> 不算数。
-            <code>track</code> 类事件一次播放可能触发好几次（seek、切歌、恢复），
-            别在回调里做重活，它跟播放请求共用同一条串行队列。
+            拖动进度条不会单独触发 <code>track</code>。播放中的 <code>status</code> 约每秒更新，状态变化时也会广播；<code>lyric</code> 含 <code>lyric</code> 行数组（<code>text</code>、毫秒 <code>startTime</code> / <code>endTime</code>）及 <code>pureMusic</code>。
+            每次 <code>player_event</code> 预算 1500 毫秒，与播放请求共用串行队列。
           </p>
         </div>
       </section>
@@ -3099,8 +3105,8 @@ end</code></pre>
         <h2>权限清单</h2>
 
         <p class="docs-intro">
-          权限写两遍：先在 <code>manifest.json</code> 里声明范围，再由用户在插件管理里逐项同意。
-          声明不等于授权，未声明的权限连弹窗都不会出现。
+          <code>storage</code> 和 <code>appearance</code> 只需在清单声明，不另行弹窗。网络、连接、文件沙箱和私有数据除了声明范围，还须取得对应的运行时授权。
+          <code>host.permissions()</code> 只列出 <code>permissions.data</code> 的声明与授权；<code>host.info().permissions</code> 列出清单声明，不代表实际授权状态。
         </p>
 
         <div class="table-scroll">
@@ -3156,9 +3162,8 @@ end</code></pre>
           <span class="docs-note-label">说明</span>
           <p>
             监听地址必须是明确的 IP 或 <code>localhost</code>，不支持通配域名。
-            写 <code>127.0.0.1:0</code> 表示允许系统分配临时端口，调用时也要传
-            <code>port = 0</code>。<code>socketServer</code> 为空时回退到
-            <code>websocketServer</code> 的声明。
+            调用时传 <code>port = 0</code> 由系统分配端口。WebSocket 监听必须与声明端口精确匹配；TCP 声明端口为 0 时也允许在同一主机指定端口。
+            <code>socketServer</code> 为空时回退到 <code>websocketServer</code> 的绑定声明，运行时仍申请 TCP 服务端授权。
           </p>
         </div>
       </section>
@@ -3184,7 +3189,7 @@ end</code></pre>
             </thead>
             <tbody>
               <tr><td>插件更新</td><td>重新申请全部权限</td></tr>
-              <tr><td>首次访问某域名</td><td>弹出网络授权；拒绝后请求不会发出</td></tr>
+              <tr><td>首次使用网络</td><td>对清单允许的目标，按插件申请 <code>network</code> 授权，不逐域名弹窗；每个请求仍校验目标地址</td></tr>
               <tr><td>首次调用数据接口</td><td>触发对应的数据权限申请；拒绝则抛错</td></tr>
               <tr><td>用户撤销</td><td>下一次调用立即失败；进行中的请求结果被丢弃</td></tr>
               <tr><td>停用或卸载</td><td>关闭该插件所有的连接与监听端口</td></tr>
@@ -3394,8 +3399,8 @@ npm run check:plugins -- --remote</code></pre>
         <h2>兼容性</h2>
 
         <p class="docs-intro">
-          同一份插件跑在原生客户端和 Web 版上。差异集中在「能不能开端口」和「文件系统怎么实现」，
-          其余接口一致。
+          同一份插件可用于原生客户端和 Web 版。<a href="#utils-info"><code>host.info().features</code></a> 报告本端已注册的特性；
+          实际可用性还取决于运行平台、引擎以及用户授权。
         </p>
 
         <div class="table-scroll">
@@ -3405,10 +3410,11 @@ npm run check:plugins -- --remote</code></pre>
             </thead>
             <tbody>
               <tr><td><code>host.info().runtime</code></td><td><code>native</code></td><td><code>web</code></td></tr>
-              <tr><td><code>host.socket</code> / <code>host.socket_server</code></td><td>可用</td><td>不存在（调用即 nil）</td></tr>
+              <tr><td><code>host.socket</code> / <code>host.socket_server</code></td><td>有 <code>socket</code> 特性；获授权后可用</td><td>未注册（字段为 <code>nil</code>）</td></tr>
               <tr><td><code>host.websocket_server</code></td><td>可用</td><td>恒定报不支持</td></tr>
               <tr><td><code>host.websocket</code></td><td>可用</td><td>可用</td></tr>
-              <tr><td><code>host.http</code></td><td><code>dart:io</code>，方法白名单与体积上限在此生效</td><td>转同源代理 <code>/api/plugin-http</code></td></tr>
+              <tr><td><code>host.http</code></td><td>原生 HTTP 客户端</td><td>转同源中继 <code>/api/plugin-http</code>；<a href="#http">响应大小和超时</a>与原生不同</td></tr>
+              <tr><td>键值存储</td><td>UTF-8 JSON 总量 1 MiB</td><td>浏览器存储与配额</td></tr>
               <tr><td><code>host.file</code></td><td>真实文件系统</td><td>浏览器存储，<code>stat.modifiedMs</code> 恒为 0</td></tr>
               <tr><td>超时处理</td><td>重建 isolate</td><td>不重建 VM</td></tr>
             </tbody>
