@@ -66,23 +66,23 @@
         "en": "Kugou Music"
       },
       "summary": {
-        "zh-CN": "酷狗音乐 Lua Gateway 插件，支持动感逐字歌词 (KRC)、双语翻译与罗马音音译、歌曲评论区、高品质播放、自建与推荐歌单、私人电台与登录。",
-        "zh-Hant": "酷狗音樂 Lua Gateway 外掛，支援動感逐字歌詞 (KRC)、雙語翻譯與羅馬音音譯、歌曲評論區、高音質播放、自建與推薦歌單、私人電台與登入。",
-        "ja": "Kugou Music の Lua Gateway プラグイン。動感歌詞 (KRC)、バイリンガル翻訳とローマ字音訳、楽曲コメント、高音質再生、プレイリスト、おすすめラジオ、ログインに対応。",
-        "en": "A Lua gateway plugin for Kugou Music with word-by-word lyrics (KRC), bilingual translation and romanization, song comments, HD streaming, custom and cloud playlists, radio, and sign-in."
+        "zh-CN": "酷狗音乐 Lua Gateway 插件，支持登录、创建云端歌单、向自建歌单加歌、推荐歌单、私人电台、高品质播放、KRC 逐字歌词、双语翻译、罗马音和歌曲评论。",
+        "zh-Hant": "酷狗音樂 Lua Gateway 外掛，支援登入、建立雲端歌單、將歌曲加入自建歌單、推薦歌單、私人電台、高音質播放、KRC 逐字歌詞、雙語翻譯、羅馬拼音與歌曲評論。",
+        "ja": "Kugou Music の Lua Gateway プラグイン。ログイン、クラウドプレイリストの作成と曲の追加、おすすめプレイリスト、ラジオ、高音質再生、KRC 同期歌詞、対訳、ローマ字表記、楽曲コメントに対応。",
+        "en": "A Lua gateway for Kugou Music. Sign in to create cloud playlists and add songs. Includes playlist recommendations, radio, high-quality streaming, word-by-word KRC lyrics, translations, romanization, and song comments."
       },
       "author": "VincentZyu",
       "authorUrl": "https://github.com/VincentZyu233",
       "type": "open-source",
-      "version": "0.2.2",
+      "version": "0.3.0",
       "license": "MIT",
       "repo": "https://github.com/VincentZyu233/lazer-plugin-kugou",
-      "download": "https://lazer.naominet.dev/plugin/VincentZyu/lazer.kugou/0.2.2/lazer.kugou.zip",
-      "sha256": "05288e575621e12565d634b08164bfcba134c104e68f9b696f299ab3294b01ed",
+      "download": "https://lazer.naominet.dev/plugin/VincentZyu/lazer.kugou/0.3.0/lazer.kugou.zip",
+      "sha256": "21f63d268ff87ad919cfcc6ea03a2f00ae1d33807667fd2e278333608a1008ec",
       "platforms": ["windows", "macos", "linux", "android", "ios", "web"],
       "tags": ["gateway", "kugou", "lua"],
       "minAppVersion": "2.0.0",
-      "updatedAt": "2026-12-05"
+      "updatedAt": "2026-12-19"
     },
     {
       "id": "lazer.youtube",
